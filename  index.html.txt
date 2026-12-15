@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AK-47 Mobile</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+        body { margin: 0; overflow: hidden; background: #111; font-family: sans-serif; }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 20px; height: 20px;
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 10;
+        }
+        #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #0f0; }
+        #crosshair::before { top: 9px; left: 0; width: 20px; height: 2px; }
+        #crosshair::after { top: 0; left: 9px; width: 2px; height: 20px; }
+        #hud {
+            position: absolute; top: 15px; left: 15px; color: #fff;
+            font-size: 18px; font-weight: bold; text-shadow: 1px 1px 3px #000; z-index: 10;
+        }
+        #joy-zone {
+            position: absolute; bottom: 25px; left: 25px; width: 120px; height: 120px;
+            background: rgba(255, 255, 255, 0.15); border: 2px solid rgba(255,255,255,0.4);
+            border-radius: 50%; z-index: 15;
+        }
+        #joy-stick {
+            position: absolute; top: 35px; left: 35px; width: 50px; height: 50px;
+            background: rgba(255, 255, 255, 0.6); border-radius: 50%; pointer-events: none;
+        }
+        #look-zone {
+            position: absolute; top: 0; right: 0; width: 60%; height: 100%; z-index: 5;
+        }
+        .btn {
+            position: absolute; border-radius: 50%; color: #fff; font-weight: bold;
+            display: flex; justify-content: center; align-items: center; z-index: 15;
+            border: 2px solid rgba(255,255,255,0.5);
+        }
+        #fire-btn {
+            bottom: 30px; right: 30px; width: 85px; height: 85px;
+            background: rgba(255, 50, 50, 0.5); font-size: 18px;
+        }
+        #reload-btn {
+            bottom: 130px; right: 45px; width: 55px; height: 55px;
+            background: rgba(255, 170, 0, 0.5); font-size: 16px;
+        }
+        #damage-flash {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255, 0, 0, 0.4); pointer-events: none; opacity: 0; z-index: 8;
+        }
+    </style>
+</head>
+<body>
+    <div id="damage-flash"></div>
+    <div id="crosshair"></div>
+    <div id="hud">HP: <span id="hp">100</span> | Патроны: <span id="ammo">30</span> | Убито: <span id="kills">0</span></div>
+    
+    <div id="joy-zone"><div id="joy-stick"></div></div>
+    <div id="look-zone"></div>
+    <div id="fire-btn" class="btn">ОГОНЬ</div>
+    <div id="reload-btn" class="btn">R</div>
+
+    <script src="https://cloudflare.com"></script>
+    <script>
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.Fog(0x87ceeb, 10, 90);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.rotation.order = 'YXZ';
+        camera.position.y = 1.7;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(20, 40, 20);
+        scene.add(dirLight);
+
+        const floor = new THREE.Mesh(
+            new THREE.PlaneGeometry(200, 200),
+            new THREE.MeshStandardMaterial({ color: 0x4a5d23 })
+        );
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        const boxGeo = new THREE.BoxGeometry(3, 3, 3);
+        const boxMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b });
+        for (let i = 0; i < 15; i++) {
+            const box = new THREE.Mesh(boxGeo, boxMat);
+            box.position.set((Math.random() - 0.5) * 70, 1.5, (Math.random() - 0.5) * 70);
+            if (box.position.length() < 8) box.position.x += 12;
+            scene.add(box);
+        }
+
+        // АК-47
+        const ak47 = new THREE.Group();
+        const metal = new THREE.MeshStandardMaterial({ color: 0x222222 });
+        const wood = new THREE.MeshStandardMaterial({ color: 0x6e3512 });
+
+        ak47.add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.45), metal));
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.5), metal);
+        barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.02, -0.45);
+        ak47.add(barrel);
+
+        const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.25), wood);
+        handguard.position.set(0, 0.01, -0.32);
+        ak47.add(handguard);
+
+        const mag = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.25, 0.1), metal);
+        mag.position.set(0, -0.15, -0.08); mag.rotation.x = -0.35;
+        ak47.add(mag);
+
+        const flashMesh = new THREE.Mesh(
+            new THREE.ConeGeometry(0.08, 0.2, 8),
+            new THREE.MeshBasicMaterial({ color: 0xffff00, transparent: true, opacity: 0 })
+        );
+        flashMesh.rotation.x = -Math.PI / 2; flashMesh.position.set(0, 0.02, -0.75);
+        ak47.add(flashMesh);
+
+        ak47.position.set(0.28, -0.25, -0.45);
+        camera.add(ak47);
+        scene.add(camera);
+
+        // Звук
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playShootSound() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(140, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.1);
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        // Джойстик
+        const joyZone = document.getElementById('joy-zone');
+        const joyStick = document.getElementById('joy-stick');
+        let joyVec = { x: 0, y: 0 };
+        let joyTouchId = null;
+
+        joyZone.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.changedTouches[0];
+            joyTouchId = touch.identifier;
+            updateJoystick(touch);
+        });
+
+        joyZone.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            for (let t of e.changedTouches) {
+                if (t.identifier === joyTouchId) updateJoystick(t);
+            }
+        });
+
+        function resetJoystick(e) {
+            for (let t of e.changedTouches) {
+                if (t.identifier === joyTouchId) {
+                    joyTouchId = null;
+                    joyVec = { x: 0, y: 0 };
+                    joyStick.style.transform = `translate(0px, 0px)`;
+                }
+            }
+        }
+        joyZone.addEventListener('touchend', resetJoystick);
+        joyZone.addEventListener('touchcancel', resetJoystick);
+
+        function updateJoystick(touch) {
+            const rect = joyZone.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            let dx = touch.clientX - centerX;
+            let dy = touch.clientY - centerY;
+            const maxDist = 35;
+            const dist = Math.hypot(dx, dy);
+            if (dist > maxDist) {
+                dx = (dx / dist) * maxDist;
+                dy = (dy / dist) * maxDist;
+            }
+            joyStick.style.transform = `translate(${dx}px, ${dy}px)`;
+            joyVec.x = dx / maxDist;
+            joyVec.y = dy / maxDist;
+        }
+
+        // Обзор
+        const lookZone = document.getElementById('look-zone');
+        let lookTouchId = null;
+        let lastLookX = 0, lastLookY = 0;
+
+        lookZone.addEventListener('touchstart', (e) => {
+            const touch = e.changedTouches[0];
+            lookTouchId = touch.identifier;
+            lastLookX = touch.clientX;
+            lastLookY = touch.clientY;
+        });
+
+        lookZone.addEventListener('touchmove', (e) => {
+            for (let t of e.changedTouches) {
+                if (t.identifier === lookTouchId) {
+                    const dx = t.clientX - lastLookX;
+                    const dy = t.clientY - lastLookY;
+                    lastLookX = t.clientX;
+                    lastLookY = t.clientY;
+
+                    camera.rotation.y -= dx * 0.006;
+                    camera.rotation.x -= dy * 0.006;
+                    camera.rotation.x = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, camera.rotation.x));
+                }
+            }
+        });
+
+        lookZone.addEventListener('touchend', (e) => {
+            for (let t of e.changedTouches) {
+                if (t.identifier === lookTouchId) lookTouchId = null;
+            }
+        });
+
+        // Стрельба
+        let hp = 100, ammo = 30, kills = 0;
+        let isFiring = false, isReloading = false, lastShot = 0;
+
+        const fireBtn = document.getElementById('fire-btn');
+        fireBtn.addEventListener('touchstart', (e) => { e.preventDefault(); isFiring = true; });
+        fireBtn.addEventListener('touchend', (e) => { e.preventDefault(); isFiring = false; });
+
+        document.getElementById('reload-btn').addEventListener('touchstart', (e) => {
+            e.preventDefault(); reload();
+        });
+
+        function reload() {
+            if (isReloading || ammo === 30) return;
